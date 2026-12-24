@@ -1,0 +1,1910 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  PROPRIETOR
+  HEADTEACHER
+  ADMINISTRATOR
+  ACCOUNTS_OFFICER
+  TEACHER
+  HR_OFFICER
+  STOREKEEPER
+  TRANSPORT_OFFICER
+  DRIVER
+  CATERER
+  SAFEGUARDING_LEAD
+  PARENT
+  STUDENT
+  TIMETABLE_OFFICER
+}
+
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  DEACTIVATED
+}
+
+enum MfaMethod {
+  APP
+  EMAIL
+}
+
+enum AssetKind {
+  LOGO
+  ICON
+}
+
+enum Sex {
+  FEMALE
+  MALE
+}
+
+enum StudentStatus {
+  ACTIVE
+  WITHDRAWN
+  TRANSFERRED
+  GRADUATED
+}
+
+enum StudentEventType {
+  ADMITTED
+  CLASS_CHANGED
+  PROMOTED
+  REPEATED
+  WITHDRAWN
+  TRANSFERRED
+  GRADUATED
+  RETURNED
+}
+
+enum LearningKind {
+  LESSON
+  HOMEWORK
+  QUIZ
+}
+
+enum QuestionType {
+  CHOICE
+  TRUE_FALSE
+  SHORT
+}
+
+enum ActivityKind {
+  CLUB
+  SPORT
+  TRIP
+  EVENT
+  PERMISSION
+}
+
+enum ReplyStatus {
+  ASKED
+  YES
+  NO
+}
+
+enum AttendanceCode {
+  P
+  L
+  A
+  I
+  E
+}
+
+enum StaffAway {
+  LEAVE
+  SICK
+  DUTY
+  ABSENT
+}
+
+enum GradeType {
+  SCORE
+  RATING
+}
+
+enum Curriculum {
+  OIC
+  GES
+}
+
+enum FeeKind {
+  PREVIOUS
+  FEES
+  EXTRA
+  PENALTY
+  DISCOUNT
+  PAYMENT
+}
+
+enum PayMethod {
+  CASH
+  MOMO
+  BANK
+  CHEQUE
+}
+
+enum TokenPurpose {
+  INVITE
+  PASSWORD_RESET
+}
+
+// ---- Identity: one person, one login, possibly several schools ----
+
+model User {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  email            String    @unique
+  fullName         String
+  phone            String?
+  passwordHash     String?
+  isPlatformAdmin  Boolean   @default(false)
+  mfaSecret        String? // AES-256-GCM encrypted
+  mfaPendingSecret String? // Being set up. Replaces mfaSecret only once a code from it is confirmed
+  mfaMethod        MfaMethod @default(APP)
+  mfaEnabledAt     DateTime? @db.Timestamptz
+  mfaLastStep      Int? // Last accepted time step, so a code works once only
+  failedLogins     Int       @default(0)
+  lockedUntil      DateTime? @db.Timestamptz
+  createdAt        DateTime  @default(now()) @db.Timestamptz
+
+  memberships    Membership[]
+  sessions       Session[]
+  tokens         AuthToken[]
+  recoveryCodes  RecoveryCode[]
+  emailCode      EmailCode?
+  trustedDevices TrustedDevice[]
+  pushDevices    PushDevice[]
+}
+
+// The one outstanding emailed sign-in code for a person.
+model EmailCode {
+  userId    String   @id @db.Uuid
+  codeHash  String
+  attempts  Int      @default(0)
+  sentAt    DateTime @default(now()) @db.Timestamptz
+  expiresAt DateTime @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model TrustedDevice {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @db.Uuid
+  tokenHash  String   @unique
+  userAgent  String?
+  createdAt  DateTime @default(now()) @db.Timestamptz
+  lastUsedAt DateTime @default(now()) @db.Timestamptz
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model RecoveryCode {
+  id       String    @id @default(uuid(7)) @db.Uuid
+  userId   String    @db.Uuid
+  codeHash String
+  usedAt   DateTime? @db.Timestamptz
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+}
+
+model Session {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tokenHash     String    @unique
+  userId        String    @db.Uuid
+  schoolId      String?   @db.Uuid // The school this session is currently working in
+  mfaVerifiedAt DateTime? @db.Timestamptz
+  ip            String?
+  userAgent     String?
+  createdAt     DateTime  @default(now()) @db.Timestamptz
+  lastSeenAt    DateTime  @default(now()) @db.Timestamptz
+  expiresAt     DateTime  @db.Timestamptz
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  school        School?   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  pushDevices PushDevice[]
+
+  @@index([userId])
+}
+
+model AuthToken {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  tokenHash    String       @unique
+  purpose      TokenPurpose
+  userId       String       @db.Uuid
+  schoolId     String?      @db.Uuid
+  membershipId String?      @db.Uuid
+  expiresAt    DateTime     @db.Timestamptz
+  usedAt       DateTime?    @db.Timestamptz
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ---- School-owned data: every table below is protected by row-level security ----
+
+model School {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  name         String
+  slug         String   @unique
+  motto        String?
+  address      String?
+  ghanaPostGps String?
+  phone        String?
+  email        String?
+  createdAt    DateTime @default(now()) @db.Timestamptz
+
+  // How the next admission number is made: prefix, then the number padded to this many digits.
+  admissionPrefix String @default("")
+  admissionDigits Int    @default(4)
+  admissionNext   Int    @default(1)
+
+  contacts        Contact[]
+  fees            FeeEntry[]
+  classFees       ClassFee[]
+  discountRules   DiscountRule[]
+  discountGiven   DiscountStudent[]
+  feeSettings     FeeSettings?
+  feeReminders    FeeReminder[]
+  studentContacts StudentContact[]
+  studentMedical  StudentMedical[]
+  studentPhotos   StudentPhoto[]
+  studentEvents   StudentEvent[]
+
+  memberships   Membership[]
+  sessions      Session[]
+  academicYears AcademicYear[]
+  terms         Term[]
+  classes       SchoolClass[]
+  subjects      Subject[]
+  departments   Department[]
+  classTeachers ClassTeacher[]
+  students      Student[]
+  guardianLinks GuardianLink[]
+  auditLogs     AuditLog[]
+  branding      SchoolBranding?
+  brandAssets   BrandAsset[]
+  policy        SecurityPolicy?
+
+  personProfiles PersonProfile[]
+  staffRecords   StaffRecord[]
+  personPhotos   PersonPhoto[]
+  courses        Course[]
+  learningItems  LearningItem[]
+  learningFiles  LearningFile[]
+  submissions    Submission[]
+  itemsSeen      ItemSeen[]
+
+  quizQuestions   QuizQuestion[]
+  notifications   Notification[]
+  activities      Activity[]
+  activityClasses ActivityClass[]
+  activityReplies ActivityReply[]
+  documents       Document[]
+
+  attendanceRules AttendanceRules?
+  closures        Closure[]
+  registers       Register[]
+  registerMarks   RegisterMark[]
+  absenceNotes    AbsenceNote[]
+  staffDays       StaffDay[]
+  grading         GradingRules?
+  results         Result[]
+  resultSheets    ResultSheet[]
+  classReports    ClassReport[]
+  reportCards     ReportCard[]
+  commentBank     BankComment[]
+  periods         Period[]
+  lessons         Lesson[]
+  exams           Exam[]
+
+  activitiesSeen   ActivitySeen[]
+  familyRequests   FamilyRequest[]
+  timetableChanges TimetableChange[]
+  vehicles         Vehicle[]
+  busRoutes        BusRoute[]
+  busStops         BusStop[]
+  busRiders        BusRider[]
+  busDaysOff       BusDayOff[]
+  busTrips         BusTrip[]
+  busRides         BusRide[]
+
+  announcements        Announcement[]
+  announcementClasses  AnnouncementClass[]
+  announcementStudents AnnouncementStudent[]
+  announcementsSeen    AnnouncementSeen[]
+  expenseCategories    ExpenseCategory[]
+  vouchers             Voucher[]
+  stockItems           StockItem[]
+  stockMoves           StockMove[]
+  suppliers            Supplier[]
+  purchaseOrders       PurchaseOrder[]
+  purchaseLines        PurchaseLine[]
+}
+
+model SchoolBranding {
+  schoolId      String  @id @db.Uuid
+  appName       String  @default("Hankra")
+  tagline       String?
+  loginMessage  String?
+  primaryColor  String  @default("#1e4a38")
+  accentColor   String  @default("#e2a93b")
+  supportEmail  String?
+  supportPhone  String?
+  customDomain  String? @unique // Set by platform administrators only
+  showPoweredBy Boolean @default(true) // Set by platform administrators only
+  school        School  @relation(fields: [schoolId], references: [id])
+}
+
+// Small images, kept in the database so backups hold everything. A new upload gets a new id.
+model BrandAsset {
+  id          String    @id @default(uuid(4)) @db.Uuid
+  schoolId    String    @db.Uuid
+  kind        AssetKind
+  contentType String
+  bytes       Bytes? // Either here, or in S3 under storageKey
+  storageKey  String?
+  school      School    @relation(fields: [schoolId], references: [id])
+
+  @@unique([schoolId, kind])
+}
+
+model SecurityPolicy {
+  schoolId               String  @id @db.Uuid
+  privilegedIdleMinutes  Int     @default(30)
+  privilegedSessionHours Int     @default(12)
+  standardSessionDays    Int     @default(30)
+  trustedDeviceDays      Int     @default(14)
+  allowEmailCodes        Boolean @default(true)
+  school                 School  @relation(fields: [schoolId], references: [id])
+}
+
+model Membership {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  schoolId   String           @db.Uuid
+  userId     String           @db.Uuid
+  roles      Role[]
+  status     MembershipStatus @default(INVITED)
+  acceptedAt DateTime?        @db.Timestamptz
+  createdAt  DateTime         @default(now()) @db.Timestamptz
+  feeEmails  Boolean          @default(true) // Fee reminders by email as well as in the app
+  school     School           @relation(fields: [schoolId], references: [id])
+  user       User             @relation(fields: [userId], references: [id])
+
+  classes  ClassTeacher[]
+  children GuardianLink[]
+  profile  PersonProfile?
+  staff    StaffRecord?
+  photo    PersonPhoto?
+  courses  Course[]
+  seen     ItemSeen[]
+
+  student       Student?       @relation("account")
+  notifications Notification[]
+  leads         Activity[]     @relation("leader")
+  documents     Document[]
+  staffDays     StaffDay[]
+
+  activitiesSeen ActivitySeen[]
+  drives         BusRoute[]     @relation("driver")
+  escorts        BusRoute[]     @relation("escort")
+
+  announcementsSeen AnnouncementSeen[]
+
+  @@unique([schoolId, userId])
+  @@unique([schoolId, id])
+}
+
+model AcademicYear {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  schoolId  String         @db.Uuid
+  name      String
+  startsOn  DateTime       @db.Date
+  endsOn    DateTime       @db.Date
+  isCurrent Boolean        @default(false)
+  school    School         @relation(fields: [schoolId], references: [id])
+  terms     Term[]
+  events    StudentEvent[]
+
+  @@unique([schoolId, name])
+  @@unique([schoolId, id])
+}
+
+model Term {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  schoolId  String       @db.Uuid
+  yearId    String       @db.Uuid
+  name      String
+  startsOn  DateTime     @db.Date
+  endsOn    DateTime     @db.Date
+  isCurrent Boolean      @default(false)
+  school    School       @relation(fields: [schoolId], references: [id])
+  year      AcademicYear @relation(fields: [schoolId, yearId], references: [schoolId, id])
+
+  items        LearningItem[]
+  registers    Register[]
+  results      Result[]
+  resultSheets ResultSheet[]
+  classReports ClassReport[]
+  reportCards  ReportCard[]
+  exams        Exam[]
+
+  examsLive Boolean    @default(false) // Families see the exam timetable
+  fees      FeeEntry[]
+  classFees ClassFee[]
+  feesDueOn DateTime?  @db.Date // Empty means the first day of term
+
+  @@unique([schoolId, yearId, name])
+  @@unique([schoolId, id])
+}
+
+model SchoolClass {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  schoolId String  @db.Uuid
+  name     String
+  level    Int // Sort order, Creche upwards
+  isActive Boolean @default(true)
+  school   School  @relation(fields: [schoolId], references: [id])
+
+  teachers   ClassTeacher[]
+  courses    Course[]
+  students   Student[]
+  activities ActivityClass[]
+  eventsFrom StudentEvent[]  @relation("from")
+  eventsTo   StudentEvent[]  @relation("to")
+
+  registers    Register[]
+  classReports ClassReport[]
+  reportCards  ReportCard[]
+  lessons      Lesson[]
+
+  timetableLive Boolean    @default(false) // Families see the timetable
+  fees          ClassFee[]
+
+  timetableChanges TimetableChange[]
+
+  announcements AnnouncementClass[]
+
+  @@unique([schoolId, name])
+  @@unique([schoolId, id])
+}
+
+model Subject {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  schoolId String  @db.Uuid
+  name     String
+  code     String?
+  isActive Boolean @default(true)
+  school   School  @relation(fields: [schoolId], references: [id])
+
+  courses Course[]
+
+  gradeType GradeType @default(SCORE)
+
+  @@unique([schoolId, id])
+  @@unique([schoolId, name])
+}
+
+model Department {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  schoolId String  @db.Uuid
+  name     String
+  isActive Boolean @default(true)
+  school   School  @relation(fields: [schoolId], references: [id])
+
+  staff      StaffRecord[]
+  stockMoves StockMove[]
+
+  @@unique([schoolId, id])
+  @@unique([schoolId, name])
+}
+
+// Composite keys below include schoolId: foreign key checks ignore row-level
+// security, so this is what stops a row pointing into another school.
+model ClassTeacher {
+  schoolId     String      @db.Uuid
+  classId      String      @db.Uuid
+  membershipId String      @db.Uuid
+  school       School      @relation(fields: [schoolId], references: [id])
+  class        SchoolClass @relation(fields: [schoolId, classId], references: [schoolId, id])
+  membership   Membership  @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+
+  @@id([classId, membershipId])
+}
+
+// Medical details, photos and contacts have their own tables: most screens must not load them,
+// and medical details need their own permission.
+model Student {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  schoolId       String        @db.Uuid
+  admissionNo    String
+  fullName       String
+  preferredName  String?
+  sex            Sex?
+  dateOfBirth    DateTime?     @db.Date
+  address        String?
+  ghanaPostGps   String?
+  previousSchool String?
+  admittedOn     DateTime?     @db.Date
+  status         StudentStatus @default(ACTIVE)
+  leftOn         DateTime?     @db.Date
+  classId        String?       @db.Uuid // Always empty once a student has left
+  accountId      String?       @db.Uuid // The student's own login, if the school gave one
+  createdAt      DateTime      @default(now()) @db.Timestamptz
+
+  school    School           @relation(fields: [schoolId], references: [id])
+  class     SchoolClass?     @relation(fields: [schoolId, classId], references: [schoolId, id], onDelete: Restrict)
+  guardians GuardianLink[]
+  contacts  StudentContact[]
+  medical   StudentMedical?
+  photo     StudentPhoto?
+  events    StudentEvent[]
+  work      Submission[]
+  account   Membership?      @relation("account", fields: [schoolId, accountId], references: [schoolId, id], onDelete: Restrict)
+  replies   ActivityReply[]
+  documents Document[]
+
+  registerMarks RegisterMark[]
+  absenceNotes  AbsenceNote[]
+  results       Result[]
+  reportCards   ReportCard[]
+  fees          FeeEntry[]
+  discounts     DiscountStudent[]
+  feeReminders  FeeReminder[]
+
+  requests      FamilyRequest[]
+  files         LearningFile[]
+  busRider      BusRider?
+  busDaysOff    BusDayOff[]
+  announcements AnnouncementStudent[]
+  busRides      BusRide[]
+
+  @@unique([schoolId, accountId])
+  @@unique([schoolId, admissionNo])
+  @@unique([schoolId, id])
+  @@index([classId])
+}
+
+// A person the school can call. Brothers and sisters share one, so a new phone number is changed once.
+// Having an account in the app is separate: see GuardianLink.
+model Contact {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  schoolId String  @db.Uuid
+  fullName String
+  phone    String? // International form, +233...
+  altPhone String?
+  email    String?
+
+  school   School           @relation(fields: [schoolId], references: [id])
+  students StudentContact[]
+
+  @@unique([schoolId, id])
+  @@index([schoolId, phone])
+}
+
+model StudentContact {
+  schoolId     String  @db.Uuid
+  studentId    String  @db.Uuid
+  contactId    String  @db.Uuid
+  relationship String
+  position     Int     @default(0) // Who to call first
+  livesWith    Boolean @default(false)
+  isEmergency  Boolean @default(false)
+  mayCollect   Boolean @default(false)
+
+  school  School  @relation(fields: [schoolId], references: [id])
+  student Student @relation(fields: [schoolId, studentId], references: [schoolId, id])
+  contact Contact @relation(fields: [schoolId, contactId], references: [schoolId, id])
+
+  @@id([studentId, contactId])
+  @@index([contactId])
+}
+
+model StudentMedical {
+  studentId     String   @id @db.Uuid
+  schoolId      String   @db.Uuid
+  bloodGroup    String?
+  genotype      String? // Sickle-cell genotype: AA, AS, SS...
+  allergies     String?
+  conditions    String?
+  medication    String?
+  dietaryNeeds  String?
+  immunisations String?
+  doctorName    String?
+  doctorPhone   String?
+  notes         String?
+  updatedAt     DateTime @updatedAt @db.Timestamptz
+
+  school  School  @relation(fields: [schoolId], references: [id])
+  student Student @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@unique([schoolId, studentId])
+}
+
+model StudentPhoto {
+  id          String  @unique @default(uuid(4)) @db.Uuid // New with every upload
+  studentId   String  @id @db.Uuid
+  schoolId    String  @db.Uuid
+  contentType String
+  bytes       Bytes? // Either here, or in S3 under storageKey
+  storageKey  String?
+
+  school  School  @relation(fields: [schoolId], references: [id])
+  student Student @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@unique([schoolId, studentId])
+}
+
+// Append-only: where a student has been, year by year. The application role cannot change or delete it.
+model StudentEvent {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  schoolId    String           @db.Uuid
+  studentId   String           @db.Uuid
+  type        StudentEventType
+  on          DateTime         @db.Date
+  yearId      String?          @db.Uuid // For promotions, the year being moved into
+  fromClassId String?          @db.Uuid
+  toClassId   String?          @db.Uuid
+  note        String?
+  actorName   String?
+  createdAt   DateTime         @default(now()) @db.Timestamptz
+
+  school    School        @relation(fields: [schoolId], references: [id])
+  student   Student       @relation(fields: [schoolId, studentId], references: [schoolId, id])
+  year      AcademicYear? @relation(fields: [schoolId, yearId], references: [schoolId, id], onDelete: Restrict)
+  fromClass SchoolClass?  @relation("from", fields: [schoolId, fromClassId], references: [schoolId, id], onDelete: Restrict)
+  toClass   SchoolClass?  @relation("to", fields: [schoolId, toClassId], references: [schoolId, id], onDelete: Restrict)
+
+  @@index([studentId, on])
+}
+
+model GuardianLink {
+  schoolId     String     @db.Uuid
+  studentId    String     @db.Uuid
+  membershipId String     @db.Uuid
+  relationship String
+  school       School     @relation(fields: [schoolId], references: [id])
+  student      Student    @relation(fields: [schoolId, studentId], references: [schoolId, id])
+  membership   Membership @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+
+  @@id([studentId, membershipId])
+  @@index([membershipId])
+}
+
+// ---- People: details that belong to one school, not to the shared login ----
+
+// Kept up to date by the person. Seen by them and by those who manage staff (or, for parents, students).
+model PersonProfile {
+  membershipId          String    @id @db.Uuid
+  schoolId              String    @db.Uuid
+  altPhone              String?
+  address               String?
+  ghanaPostGps          String?
+  dateOfBirth           DateTime? @db.Date
+  sex                   Sex?
+  emergencyName         String?
+  emergencyRelationship String?
+  emergencyPhone        String?
+  about                 String? // The only part colleagues and families see
+  bloodGroup            String?
+  medicalNote           String?
+
+  school     School     @relation(fields: [schoolId], references: [id])
+  membership Membership @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+
+  @@unique([schoolId, membershipId])
+}
+
+// Kept by the school. Pay and bank details do not belong here: payroll will have its own, stricter table.
+model StaffRecord {
+  membershipId      String    @id @db.Uuid
+  schoolId          String    @db.Uuid
+  staffNo           String?
+  jobTitle          String?
+  departmentId      String?   @db.Uuid
+  startedOn         DateTime? @db.Date
+  qualifications    String?
+  ntcNumber         String?
+  ntcExpiresOn      DateTime? @db.Date
+  licenceNumber     String?
+  licenceClass      String?
+  licenceExpiresOn  DateTime? @db.Date
+  policeCheckOn     DateTime? @db.Date
+  firstAidExpiresOn DateTime? @db.Date
+  foodCertExpiresOn DateTime? @db.Date
+
+  school     School      @relation(fields: [schoolId], references: [id])
+  membership Membership  @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+  department Department? @relation(fields: [schoolId, departmentId], references: [schoolId, id], onDelete: Restrict)
+
+  @@unique([schoolId, membershipId])
+  @@unique([schoolId, staffNo])
+}
+
+model PersonPhoto {
+  id           String  @unique @default(uuid(4)) @db.Uuid // New with every upload
+  membershipId String  @id @db.Uuid
+  schoolId     String  @db.Uuid
+  contentType  String
+  bytes        Bytes? // Either here, or in S3 under storageKey
+  storageKey   String?
+
+  school     School     @relation(fields: [schoolId], references: [id])
+  membership Membership @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+
+  @@unique([schoolId, membershipId])
+}
+
+// ---- Learning ----
+
+// One subject taught in one class. The class teacher can work in every course of the class.
+model Course {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  schoolId   String      @db.Uuid
+  classId    String      @db.Uuid
+  subjectId  String      @db.Uuid
+  teacherId  String?     @db.Uuid
+  curriculum Curriculum? // Whose grading rules it follows. Empty: the school's own
+
+  school  School         @relation(fields: [schoolId], references: [id])
+  class   SchoolClass    @relation(fields: [schoolId, classId], references: [schoolId, id])
+  subject Subject        @relation(fields: [schoolId, subjectId], references: [schoolId, id])
+  teacher Membership?    @relation(fields: [schoolId, teacherId], references: [schoolId, id], onDelete: Restrict)
+  items   LearningItem[]
+
+  results      Result[]
+  resultSheets ResultSheet[]
+  lessons      Lesson[]
+  exams        Exam[]
+
+  @@unique([classId, subjectId])
+  @@unique([schoolId, id])
+  @@index([teacherId])
+}
+
+// Belongs to a term, so next year's class does not open last year's homework.
+model LearningItem {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  schoolId    String       @db.Uuid
+  courseId    String       @db.Uuid
+  termId      String       @db.Uuid
+  kind        LearningKind
+  title       String
+  body        String?
+  dueOn       DateTime?    @db.Date
+  maxMark     Int?
+  publishedAt DateTime?    @db.Timestamptz // Families see nothing before this
+  authorName  String?
+  createdAt   DateTime     @default(now()) @db.Timestamptz
+
+  school School         @relation(fields: [schoolId], references: [id])
+  course Course         @relation(fields: [schoolId, courseId], references: [schoolId, id])
+  term   Term           @relation(fields: [schoolId, termId], references: [schoolId, id])
+  files  LearningFile[]
+  work   Submission[]
+  seen   ItemSeen[]
+
+  questions QuizQuestion[]
+
+  @@unique([schoolId, id])
+  @@index([courseId, termId])
+}
+
+// One child's work for one homework. Work done on paper has a mark but no submittedAt.
+model Submission {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  schoolId    String    @db.Uuid
+  itemId      String    @db.Uuid
+  studentId   String    @db.Uuid
+  text        String?
+  answers     Json? // Quizzes only: question id to answer
+  submittedAt DateTime? @db.Timestamptz
+  submittedBy String?
+  mark        Float?
+  feedback    String?
+  markedAt    DateTime? @db.Timestamptz
+  markedBy    String?
+
+  school  School         @relation(fields: [schoolId], references: [id])
+  item    LearningItem   @relation(fields: [schoolId, itemId], references: [schoolId, id])
+  student Student        @relation(fields: [schoolId, studentId], references: [schoolId, id])
+  files   LearningFile[]
+
+  @@unique([itemId, studentId])
+  @@unique([schoolId, id])
+  @@index([studentId])
+}
+
+model LearningFile {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  schoolId       String   @db.Uuid
+  itemId         String?  @db.Uuid // Given out by the teacher
+  submissionId   String?  @db.Uuid // Or handed in for a child
+  activityId     String?  @db.Uuid // Or with an activity. With a student too, a parent sent it with their answer
+  studentId      String?  @db.Uuid
+  requestId      String?  @db.Uuid // Or with what a family asks the school
+  announcementId String?  @db.Uuid // Or with an announcement
+  voucherId      String?  @db.Uuid // Or an invoice or receipt with a payment voucher
+  name           String
+  contentType    String
+  size           Int
+  bytes          Bytes? // Either here, or in S3 under storageKey
+  storageKey     String?
+  createdAt      DateTime @default(now()) @db.Timestamptz
+
+  school       School         @relation(fields: [schoolId], references: [id])
+  item         LearningItem?  @relation(fields: [schoolId, itemId], references: [schoolId, id], onDelete: Restrict)
+  submission   Submission?    @relation(fields: [schoolId, submissionId], references: [schoolId, id], onDelete: Restrict)
+  activity     Activity?      @relation(fields: [schoolId, activityId], references: [schoolId, id], onDelete: Restrict)
+  student      Student?       @relation(fields: [schoolId, studentId], references: [schoolId, id], onDelete: Restrict)
+  request      FamilyRequest? @relation(fields: [schoolId, requestId], references: [schoolId, id], onDelete: Restrict)
+  announcement Announcement?  @relation(fields: [schoolId, announcementId], references: [schoolId, id], onDelete: Restrict)
+  voucher      Voucher?       @relation(fields: [schoolId, voucherId], references: [schoolId, id], onDelete: Restrict)
+
+  @@index([itemId])
+  @@index([submissionId])
+  @@index([activityId])
+  @@index([requestId])
+  @@index([announcementId])
+  @@index([voucherId])
+}
+
+model ItemSeen {
+  schoolId     String   @db.Uuid
+  itemId       String   @db.Uuid
+  membershipId String   @db.Uuid
+  seenAt       DateTime @default(now()) @db.Timestamptz
+
+  school     School       @relation(fields: [schoolId], references: [id])
+  item       LearningItem @relation(fields: [schoolId, itemId], references: [schoolId, id])
+  membership Membership   @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+
+  @@id([itemId, membershipId])
+}
+
+// Marked by the server. The right answers are sent to families only after the quiz has closed.
+model QuizQuestion {
+  id       String       @id @default(uuid(7)) @db.Uuid
+  schoolId String       @db.Uuid
+  itemId   String       @db.Uuid
+  position Int
+  type     QuestionType
+  text     String
+  options  String[]
+  answers  String[]
+  points   Int          @default(1)
+
+  school School       @relation(fields: [schoolId], references: [id])
+  item   LearningItem @relation(fields: [schoolId, itemId], references: [schoolId, id])
+
+  @@unique([itemId, position])
+}
+
+// ---- Notices inside the app ----
+
+model Notification {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  schoolId     String    @db.Uuid
+  membershipId String    @db.Uuid
+  title        String
+  link         String
+  readAt       DateTime? @db.Timestamptz
+  createdAt    DateTime  @default(now()) @db.Timestamptz
+  // Still to go out to phones, and by email if there is an email. Empty when done.
+  sendAfter    DateTime? @db.Timestamptz
+  tries        Int       @default(0)
+  email        Json?
+  urgent       Boolean   @default(false) // About a bus: goes out during quiet hours too
+
+  school     School     @relation(fields: [schoolId], references: [id])
+  membership Membership @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+
+  @@index([membershipId, id])
+}
+
+// ---- Activities, and anything else a parent must say yes to ----
+
+// No classes means the whole school. A PERMISSION has nothing to join: only the parents' answers matter.
+model Activity {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  schoolId    String       @db.Uuid
+  kind        ActivityKind
+  name        String
+  details     String?
+  place       String?
+  timetable   String?
+  startsOn    DateTime?    @db.Date
+  endsOn      DateTime?    @db.Date
+  replyBy     DateTime?    @db.Date
+  capacity    Int?
+  askAll      Boolean      @default(false)
+  leaderId    String?      @db.Uuid
+  createdById String       @db.Uuid // The user, so it still means something after they leave
+  createdAt   DateTime     @default(now()) @db.Timestamptz
+  changedAt   DateTime?    @db.Timestamptz // Last change to what families said yes to
+  closedAt    DateTime?    @db.Timestamptz
+
+  school  School          @relation(fields: [schoolId], references: [id])
+  leader  Membership?     @relation("leader", fields: [schoolId, leaderId], references: [schoolId, id], onDelete: Restrict)
+  classes ActivityClass[]
+  replies ActivityReply[]
+
+  files LearningFile[]
+  seen  ActivitySeen[]
+
+  @@unique([schoolId, id])
+}
+
+model ActivityClass {
+  schoolId   String @db.Uuid
+  activityId String @db.Uuid
+  classId    String @db.Uuid
+
+  school   School      @relation(fields: [schoolId], references: [id])
+  activity Activity    @relation(fields: [schoolId, activityId], references: [schoolId, id])
+  class    SchoolClass @relation(fields: [schoolId, classId], references: [schoolId, id])
+
+  @@id([activityId, classId])
+}
+
+// ASKED means the student would like to, and a parent has not answered. Every answer is also in the activity log, which cannot be changed.
+model ActivityReply {
+  schoolId   String      @db.Uuid
+  activityId String      @db.Uuid
+  studentId  String      @db.Uuid
+  status     ReplyStatus
+  note       String?
+  by         String // Name of who answered
+  onPaper    Boolean     @default(false) // Entered by the school for a parent
+  at         DateTime    @default(now()) @db.Timestamptz
+
+  school   School   @relation(fields: [schoolId], references: [id])
+  activity Activity @relation(fields: [schoolId, activityId], references: [schoolId, id])
+  student  Student  @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@id([activityId, studentId])
+  @@index([studentId])
+}
+
+// ---- Documents: of a student, or of someone who works here ----
+
+model Document {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  schoolId     String    @db.Uuid
+  studentId    String?   @db.Uuid
+  membershipId String?   @db.Uuid
+  type         String // One of DOCUMENT_TYPES
+  title        String?
+  issuedOn     DateTime? @db.Date
+  expiresOn    DateTime? @db.Date
+  shared       Boolean   @default(false) // The student's parents may see it
+  name         String
+  contentType  String
+  size         Int
+  bytes        Bytes? // Either here, or in S3 under storageKey
+  storageKey   String?
+  uploadedById String    @db.Uuid
+  uploadedBy   String
+  createdAt    DateTime  @default(now()) @db.Timestamptz
+
+  school     School      @relation(fields: [schoolId], references: [id])
+  student    Student?    @relation(fields: [schoolId, studentId], references: [schoolId, id], onDelete: Restrict)
+  membership Membership? @relation(fields: [schoolId, membershipId], references: [schoolId, id], onDelete: Restrict)
+
+  @@index([studentId])
+  @@index([membershipId])
+}
+
+// Append-only: the application role has no UPDATE or DELETE right on this table.
+model AuditLog {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  schoolId  String?  @db.Uuid
+  actorId   String?  @db.Uuid
+  actorName String?
+  action    String
+  entity    String?
+  entityId  String?
+  detail    Json?
+  ip        String?
+  createdAt DateTime @default(now()) @db.Timestamptz
+  school    School?  @relation(fields: [schoolId], references: [id])
+
+  @@index([schoolId, id])
+}
+
+// ---- Attendance ----
+
+model AttendanceRules {
+  schoolId     String  @id @db.Uuid
+  dueAt        String  @default("09:00")
+  flagBelow    Int     @default(90)
+  tellParents  Boolean @default(true)
+  schoolDays   Int[]   @default([1, 2, 3, 4, 5]) // 1 is Monday
+  staffStartAt String  @default("07:30")
+  clockKey     String? // Hash of the secret in the link of the screen at the gate
+  school       School  @relation(fields: [schoolId], references: [id])
+}
+
+// Holidays inside a term: no register is expected.
+model Closure {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  schoolId String   @db.Uuid
+  name     String
+  startsOn DateTime @db.Date
+  endsOn   DateTime @db.Date
+  school   School   @relation(fields: [schoolId], references: [id])
+
+  @@index([schoolId, startsOn])
+}
+
+model Register {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  schoolId  String      @db.Uuid
+  classId   String      @db.Uuid
+  termId    String      @db.Uuid
+  date      DateTime    @db.Date
+  version   Int         @default(1) // Goes up with every change
+  sentAt    DateTime    @default(now()) @db.Timestamptz
+  sentBy    String
+  changedAt DateTime?   @db.Timestamptz
+  changedBy String?
+  school    School      @relation(fields: [schoolId], references: [id])
+  class     SchoolClass @relation(fields: [schoolId, classId], references: [schoolId, id])
+  term      Term        @relation(fields: [schoolId, termId], references: [schoolId, id])
+
+  marks RegisterMark[]
+
+  @@unique([classId, date])
+  @@unique([schoolId, id])
+  @@index([schoolId, date])
+}
+
+model RegisterMark {
+  schoolId   String         @db.Uuid
+  registerId String         @db.Uuid
+  studentId  String         @db.Uuid
+  code       AttendanceCode
+  note       String?
+  school     School         @relation(fields: [schoolId], references: [id])
+  register   Register       @relation(fields: [schoolId, registerId], references: [schoolId, id])
+  student    Student        @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@id([registerId, studentId])
+  @@index([studentId])
+}
+
+// A parent telling the school ahead of time that a child will not come.
+model AbsenceNote {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  schoolId    String   @db.Uuid
+  studentId   String   @db.Uuid
+  startsOn    DateTime @db.Date
+  endsOn      DateTime @db.Date
+  ill         Boolean  @default(false)
+  reason      String?
+  createdById String   @db.Uuid
+  createdBy   String
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  school      School   @relation(fields: [schoolId], references: [id])
+  student     Student  @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@index([studentId, startsOn])
+}
+
+// One member of staff on one day. Times are Ghana time, as HH:MM.
+model StaffDay {
+  schoolId     String     @db.Uuid
+  membershipId String     @db.Uuid
+  date         DateTime   @db.Date
+  inAt         String?
+  outAt        String?
+  away         StaffAway?
+  note         String?
+  byHand       String? // Who typed it in, when it did not come from a scan
+  school       School     @relation(fields: [schoolId], references: [id])
+  membership   Membership @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+
+  @@id([membershipId, date])
+  @@index([schoolId, date])
+}
+
+// ---- Marks and report cards ----
+
+model GradingRules {
+  schoolId     String   @id @db.Uuid
+  classWeight  Int      @default(50) // Per cent of the total that comes from class work
+  showPosition Boolean  @default(false)
+  showAverage  Boolean  @default(true) // Families see the class average beside their child's mark
+  bands        Json
+  ratings      String[]
+  curricula    Json     @default("{}") // Own weight and grades for OIC or GES subjects: { OIC?: { classWeight, bands }, GES?: ... }
+  school       School   @relation(fields: [schoolId], references: [id])
+}
+
+model BankComment {
+  id       String @id @default(uuid(7)) @db.Uuid
+  schoolId String @db.Uuid
+  kind     String
+  text     String
+  school   School @relation(fields: [schoolId], references: [id])
+
+  @@unique([schoolId, kind, text])
+}
+
+// One child in one subject in one term. Scores are out of 100.
+model Result {
+  schoolId   String   @db.Uuid
+  termId     String   @db.Uuid
+  courseId   String   @db.Uuid
+  studentId  String   @db.Uuid
+  classScore Float?
+  examScore  Float?
+  rating     String?
+  comment    String?
+  updatedBy  String?
+  updatedAt  DateTime @updatedAt @db.Timestamptz
+  school     School   @relation(fields: [schoolId], references: [id])
+  term       Term     @relation(fields: [schoolId, termId], references: [schoolId, id])
+  course     Course   @relation(fields: [schoolId, courseId], references: [schoolId, id])
+  student    Student  @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@id([termId, courseId, studentId])
+  @@index([studentId])
+}
+
+// A subject's marks for one term. Handed in means finished: locked until sent back.
+model ResultSheet {
+  schoolId   String    @db.Uuid
+  termId     String    @db.Uuid
+  courseId   String    @db.Uuid
+  handedInAt DateTime? @db.Timestamptz
+  handedInBy String?
+  sentBack   String?
+  school     School    @relation(fields: [schoolId], references: [id])
+  term       Term      @relation(fields: [schoolId, termId], references: [schoolId, id])
+  course     Course    @relation(fields: [schoolId, courseId], references: [schoolId, id])
+
+  @@id([termId, courseId])
+}
+
+// A class's reports for one term: open, then with the Headteacher, then published.
+model ClassReport {
+  schoolId    String      @db.Uuid
+  termId      String      @db.Uuid
+  classId     String      @db.Uuid
+  submittedAt DateTime?   @db.Timestamptz
+  submittedBy String?
+  sentBack    String?
+  publishedAt DateTime?   @db.Timestamptz
+  publishedBy String?
+  school      School      @relation(fields: [schoolId], references: [id])
+  term        Term        @relation(fields: [schoolId, termId], references: [schoolId, id])
+  class       SchoolClass @relation(fields: [schoolId, classId], references: [schoolId, id])
+
+  @@id([termId, classId])
+}
+
+// Comments on the whole child, and the card exactly as it was approved.
+model ReportCard {
+  id            String      @id @default(uuid(7)) @db.Uuid
+  schoolId      String      @db.Uuid
+  termId        String      @db.Uuid
+  classId       String      @db.Uuid
+  studentId     String      @db.Uuid
+  conduct       String?
+  attitude      String?
+  interest      String?
+  teacherRemark String?
+  headRemark    String?
+  issued        Json? // Families see the card only while this is set
+  issuedAt      DateTime?   @db.Timestamptz
+  seenAt        DateTime?   @db.Timestamptz // First opened by the family
+  school        School      @relation(fields: [schoolId], references: [id])
+  term          Term        @relation(fields: [schoolId, termId], references: [schoolId, id])
+  class         SchoolClass @relation(fields: [schoolId, classId], references: [schoolId, id])
+  student       Student     @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@unique([termId, studentId])
+  @@unique([schoolId, id])
+  @@index([studentId])
+}
+
+// ---- Timetable ----
+
+model Period {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  schoolId String   @db.Uuid
+  name     String
+  startsAt String
+  endsAt   String
+  isBreak  Boolean  @default(false)
+  school   School   @relation(fields: [schoolId], references: [id])
+  lessons  Lesson[]
+
+  @@unique([schoolId, id])
+}
+
+model Lesson {
+  schoolId   String      @db.Uuid
+  classId    String      @db.Uuid
+  weekday    Int // 1 is Monday
+  periodId   String      @db.Uuid
+  courseId   String?     @db.Uuid
+  label      String? // Something that is not a subject, such as library time
+  room       String?
+  curriculum Curriculum?
+  school     School      @relation(fields: [schoolId], references: [id])
+  class      SchoolClass @relation(fields: [schoolId, classId], references: [schoolId, id])
+  period     Period      @relation(fields: [schoolId, periodId], references: [schoolId, id])
+  course     Course?     @relation(fields: [schoolId, courseId], references: [schoolId, id], onDelete: Restrict)
+
+  @@id([classId, weekday, periodId])
+  @@index([courseId])
+}
+
+model Exam {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  schoolId String   @db.Uuid
+  termId   String   @db.Uuid
+  courseId String   @db.Uuid
+  date     DateTime @db.Date
+  startsAt String
+  endsAt   String
+  room     String?
+  school   School   @relation(fields: [schoolId], references: [id])
+  term     Term     @relation(fields: [schoolId, termId], references: [schoolId, id])
+  course   Course   @relation(fields: [schoolId, courseId], references: [schoolId, id])
+
+  @@unique([termId, courseId])
+  @@unique([schoolId, id])
+}
+
+/// One line on a student's fee statement. Lines are never deleted or changed, only cancelled.
+model FeeEntry {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  schoolId     String     @db.Uuid
+  studentId    String     @db.Uuid
+  termId       String     @db.Uuid
+  kind         FeeKind
+  label        String
+  amount       Int // Pesewas, always above zero
+  on           DateTime   @db.Date
+  note         String?
+  method       PayMethod? // Payments only, as are the next three
+  reference    String?
+  payer        String?
+  receiptNo    Int?
+  recordedBy   String
+  createdAt    DateTime   @default(now()) @db.Timestamptz
+  cancelledAt  DateTime?  @db.Timestamptz
+  cancelledBy  String?
+  cancelledWhy String?
+  classFeeId   String?    @db.Uuid // The line of the class's bill this came from
+  discountId   String?    @db.Uuid // The rule that gave this discount
+
+  school   School        @relation(fields: [schoolId], references: [id])
+  student  Student       @relation(fields: [schoolId, studentId], references: [schoolId, id])
+  term     Term          @relation(fields: [schoolId, termId], references: [schoolId, id])
+  classFee ClassFee?     @relation(fields: [schoolId, classFeeId], references: [schoolId, id], onDelete: Restrict)
+  discount DiscountRule? @relation(fields: [schoolId, discountId], references: [schoolId, id], onDelete: Restrict)
+
+  @@unique([schoolId, receiptNo])
+  @@unique([studentId, classFeeId]) // Nobody is billed twice for one line
+  @@index([studentId, on])
+  @@index([schoolId, kind, on])
+}
+
+/// One line of what a class pays for a term. Once billed it cannot change: it is taken back, and a new one is made.
+model ClassFee {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  schoolId    String    @db.Uuid
+  termId      String    @db.Uuid
+  classId     String    @db.Uuid
+  kind        FeeKind
+  label       String
+  amount      Int
+  position    Int       @default(0)
+  setBy       String
+  setAt       DateTime  @default(now()) @db.Timestamptz
+  takenBackAt DateTime? @db.Timestamptz
+
+  school  School      @relation(fields: [schoolId], references: [id])
+  term    Term        @relation(fields: [schoolId, termId], references: [schoolId, id])
+  class   SchoolClass @relation(fields: [schoolId, classId], references: [schoolId, id])
+  entries FeeEntry[]
+
+  @@unique([schoolId, id])
+  @@index([termId, classId])
+}
+
+enum DiscountKind {
+  SIBLING
+  STAFF
+  CHOSEN
+}
+
+/// A percentage or an amount, never both.
+model DiscountRule {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  schoolId  String       @db.Uuid
+  name      String
+  kind      DiscountKind
+  fromChild Int? // SIBLING only: 2 means the second child and those after
+  percent   Int?
+  amount    Int?
+  isActive  Boolean      @default(true)
+  setBy     String
+  setAt     DateTime     @default(now()) @db.Timestamptz
+
+  school   School            @relation(fields: [schoolId], references: [id])
+  students DiscountStudent[]
+  entries  FeeEntry[]
+
+  @@unique([schoolId, name])
+  @@unique([schoolId, id])
+}
+
+/// Students given a CHOSEN discount by hand.
+model DiscountStudent {
+  schoolId   String   @db.Uuid
+  discountId String   @db.Uuid
+  studentId  String   @db.Uuid
+  note       String?
+  givenBy    String
+  givenAt    DateTime @default(now()) @db.Timestamptz
+
+  school   School       @relation(fields: [schoolId], references: [id])
+  discount DiscountRule @relation(fields: [schoolId, discountId], references: [schoolId, id])
+  student  Student      @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@id([discountId, studentId])
+}
+
+model FeeSettings {
+  schoolId         String    @id @db.Uuid
+  payHow           String? // Printed on statements and shown to parents
+  combineDiscounts Boolean   @default(false) // Off: only the largest discount counts
+  isOn             Boolean   @default(false) // Reminders go out by themselves
+  beforeDays       Int       @default(7)
+  afterDays        Int       @default(3)
+  everyDays        Int       @default(14)
+  atMost           Int       @default(4)
+  leastOwed        Int       @default(0)
+  sendAt           String    @default("09:00")
+  email            Boolean   @default(true)
+  setBy            String?
+  setAt            DateTime? @db.Timestamptz
+  checkedOn        DateTime? @db.Date // The last day the automatic reminders ran
+  school           School    @relation(fields: [schoolId], references: [id])
+}
+
+/// Which family was reminded of what. The key keeps the same reminder from going out twice.
+model FeeReminder {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  schoolId  String   @db.Uuid
+  studentId String   @db.Uuid
+  key       String
+  amount    Int
+  people    Int // Parents told
+  sentBy    String? // Empty when it went out by itself
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  school  School  @relation(fields: [schoolId], references: [id])
+  student Student @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@unique([studentId, key])
+  @@index([schoolId, createdAt])
+}
+
+/// A browser that may be sent notices. It belongs to a person, not to a school, like their sessions.
+model PushDevice {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  userId      String   @db.Uuid
+  sessionId   String?  @db.Uuid // Signing out ends the notices too. Empty once a session has simply run out
+  endpoint    String   @unique
+  p256dh      String
+  auth        String
+  hideDetails Boolean  @default(false) // The lock screen says only that there is something new
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session     Session? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([sessionId])
+}
+
+/// Which person has opened an activity or permission request.
+model ActivitySeen {
+  schoolId     String   @db.Uuid
+  activityId   String   @db.Uuid
+  membershipId String   @db.Uuid
+  at           DateTime @default(now()) @db.Timestamptz
+
+  school     School     @relation(fields: [schoolId], references: [id])
+  activity   Activity   @relation(fields: [schoolId, activityId], references: [schoolId, id])
+  membership Membership @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+
+  @@id([activityId, membershipId])
+}
+
+enum RequestKind {
+  ABSENCE
+  EARLY_PICKUP
+  OTHER_COLLECTOR
+  DOCUMENT
+  OTHER
+}
+
+enum RequestStatus {
+  WAITING
+  APPROVED
+  DECLINED
+  WITHDRAWN
+}
+
+/// Something a parent asks the school to approve.
+model FamilyRequest {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  schoolId     String        @db.Uuid
+  studentId    String        @db.Uuid
+  kind         RequestKind
+  details      String
+  startsOn     DateTime?     @db.Date
+  endsOn       DateTime?     @db.Date
+  atTime       String?
+  status       RequestStatus @default(WAITING)
+  sentById     String        @db.Uuid // The user, so it still means something after they leave
+  sentBy       String
+  createdAt    DateTime      @default(now()) @db.Timestamptz
+  seenAt       DateTime?     @db.Timestamptz // First opened by the school
+  seenBy       String?
+  answeredAt   DateTime?     @db.Timestamptz
+  answeredBy   String?
+  answer       String?
+  answerSeenAt DateTime?     @db.Timestamptz // First opened by the family after the answer
+
+  school  School         @relation(fields: [schoolId], references: [id])
+  student Student        @relation(fields: [schoolId, studentId], references: [schoolId, id])
+  files   LearningFile[]
+
+  @@unique([schoolId, id])
+  @@index([studentId])
+  @@index([schoolId, status])
+}
+
+/// What changed in a timetable that families could already see.
+model TimetableChange {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  schoolId String   @db.Uuid
+  classId  String   @db.Uuid
+  by       String
+  note     String?
+  changes  Json // [{ weekday, period, startsAt, from, to }]
+  at       DateTime @default(now()) @db.Timestamptz
+
+  school School      @relation(fields: [schoolId], references: [id])
+  class  SchoolClass @relation(fields: [schoolId, classId], references: [schoolId, id])
+
+  @@index([classId, id])
+}
+
+// ---- Transport ----
+
+model Vehicle {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  schoolId      String    @db.Uuid
+  name          String
+  registration  String
+  seats         Int
+  roadworthyTo  DateTime? @db.Date
+  insuredTo     DateTime? @db.Date
+  nextServiceOn DateTime? @db.Date
+  isActive      Boolean   @default(true)
+
+  school School     @relation(fields: [schoolId], references: [id])
+  routes BusRoute[]
+
+  @@unique([schoolId, registration])
+  @@unique([schoolId, id])
+}
+
+model BusRoute {
+  id        String  @id @default(uuid(7)) @db.Uuid
+  schoolId  String  @db.Uuid
+  name      String
+  vehicleId String? @db.Uuid
+  driverId  String? @db.Uuid
+  escortId  String? @db.Uuid
+  isActive  Boolean @default(true)
+
+  school  School      @relation(fields: [schoolId], references: [id])
+  vehicle Vehicle?    @relation(fields: [schoolId, vehicleId], references: [schoolId, id], onDelete: Restrict)
+  driver  Membership? @relation("driver", fields: [schoolId, driverId], references: [schoolId, id], onDelete: Restrict)
+  escort  Membership? @relation("escort", fields: [schoolId, escortId], references: [schoolId, id], onDelete: Restrict)
+  stops   BusStop[]
+  riders  BusRider[]
+  trips   BusTrip[]
+
+  @@unique([schoolId, name])
+  @@unique([schoolId, id])
+}
+
+model BusStop {
+  id          String  @id @default(uuid(7)) @db.Uuid
+  schoolId    String  @db.Uuid
+  routeId     String  @db.Uuid
+  name        String
+  gps         String? // GhanaPost address
+  position    Int
+  morningAt   String?
+  afternoonAt String?
+
+  school School     @relation(fields: [schoolId], references: [id])
+  route  BusRoute   @relation(fields: [schoolId, routeId], references: [schoolId, id])
+  riders BusRider[]
+
+  @@unique([schoolId, id])
+  @@index([routeId])
+}
+
+/// A child who goes by bus, on one route.
+model BusRider {
+  studentId String  @id @db.Uuid
+  schoolId  String  @db.Uuid
+  routeId   String  @db.Uuid
+  stopId    String  @db.Uuid
+  morning   Boolean @default(true)
+  afternoon Boolean @default(true)
+
+  school  School   @relation(fields: [schoolId], references: [id])
+  student Student  @relation(fields: [schoolId, studentId], references: [schoolId, id])
+  route   BusRoute @relation(fields: [schoolId, routeId], references: [schoolId, id])
+  stop    BusStop  @relation(fields: [schoolId, stopId], references: [schoolId, id])
+
+  @@unique([schoolId, studentId])
+  @@index([routeId])
+}
+
+enum BusRun {
+  MORNING
+  AFTERNOON
+}
+
+enum RideStatus {
+  WAITING
+  ABOARD
+  DELIVERED
+  MISSED
+  RETURNED
+}
+
+/// A parent said: do not wait for my child.
+model BusDayOff {
+  schoolId  String   @db.Uuid
+  studentId String   @db.Uuid
+  date      DateTime @db.Date
+  run       BusRun
+  by        String
+  at        DateTime @default(now()) @db.Timestamptz
+
+  school  School  @relation(fields: [schoolId], references: [id])
+  student Student @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@id([studentId, date, run])
+}
+
+model BusTrip {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  schoolId     String    @db.Uuid
+  routeId      String    @db.Uuid
+  date         DateTime  @db.Date
+  run          BusRun
+  startedAt    DateTime  @default(now()) @db.Timestamptz
+  startedBy    String
+  delayMinutes Int?
+  delayWhy     String?
+  delayAt      DateTime? @db.Timestamptz
+  problem      String?
+  problemAt    DateTime? @db.Timestamptz
+  closedAt     DateTime? @db.Timestamptz // Only after someone walked through the empty bus
+  closedBy     String?
+  warnedAt     DateTime? @db.Timestamptz // The office was told that it is still open
+
+  school School    @relation(fields: [schoolId], references: [id])
+  route  BusRoute  @relation(fields: [schoolId, routeId], references: [schoolId, id])
+  rides  BusRide[]
+
+  @@unique([routeId, date, run])
+  @@unique([schoolId, id])
+}
+
+/// One child on one trip. The stop is copied, so that later changes to the route do not rewrite the past.
+model BusRide {
+  schoolId  String     @db.Uuid
+  tripId    String     @db.Uuid
+  studentId String     @db.Uuid
+  stop      String
+  position  Int
+  dueAt     String?
+  status    RideStatus @default(WAITING)
+  aboardAt  DateTime?  @db.Timestamptz
+  doneAt    DateTime?  @db.Timestamptz
+  handedTo  String?
+  by        String?
+
+  school  School  @relation(fields: [schoolId], references: [id])
+  trip    BusTrip @relation(fields: [schoolId, tripId], references: [schoolId, id])
+  student Student @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@id([tripId, studentId])
+  @@index([studentId])
+}
+
+// ---- Announcements ----
+
+enum Audience {
+  ALL
+  CLASSES
+  STUDENTS
+}
+
+/// What the school tells families, pinned on their home page until the last day.
+model Announcement {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  schoolId    String    @db.Uuid
+  title       String
+  body        String
+  audience    Audience
+  staffToo    Boolean   @default(false)
+  expiresOn   DateTime? @db.Date
+  sentById    String    @db.Uuid
+  sentBy      String
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  changedAt   DateTime? @db.Timestamptz
+  withdrawnAt DateTime? @db.Timestamptz
+
+  school   School                @relation(fields: [schoolId], references: [id])
+  classes  AnnouncementClass[]
+  students AnnouncementStudent[]
+  seen     AnnouncementSeen[]
+  files    LearningFile[]
+
+  @@unique([schoolId, id])
+}
+
+model AnnouncementClass {
+  schoolId       String @db.Uuid
+  announcementId String @db.Uuid
+  classId        String @db.Uuid
+
+  school       School       @relation(fields: [schoolId], references: [id])
+  announcement Announcement @relation(fields: [schoolId, announcementId], references: [schoolId, id], onDelete: Cascade)
+  class        SchoolClass  @relation(fields: [schoolId, classId], references: [schoolId, id])
+
+  @@id([announcementId, classId])
+}
+
+/// For the parents of these students only.
+model AnnouncementStudent {
+  schoolId       String @db.Uuid
+  announcementId String @db.Uuid
+  studentId      String @db.Uuid
+
+  school       School       @relation(fields: [schoolId], references: [id])
+  announcement Announcement @relation(fields: [schoolId, announcementId], references: [schoolId, id], onDelete: Cascade)
+  student      Student      @relation(fields: [schoolId, studentId], references: [schoolId, id])
+
+  @@id([announcementId, studentId])
+}
+
+model AnnouncementSeen {
+  schoolId       String   @db.Uuid
+  announcementId String   @db.Uuid
+  membershipId   String   @db.Uuid
+  at             DateTime @default(now()) @db.Timestamptz
+
+  school       School       @relation(fields: [schoolId], references: [id])
+  announcement Announcement @relation(fields: [schoolId, announcementId], references: [schoolId, id], onDelete: Cascade)
+  membership   Membership   @relation(fields: [schoolId, membershipId], references: [schoolId, id])
+
+  @@id([announcementId, membershipId])
+}
+
+// ---- Money out ----
+
+enum VoucherStatus {
+  WAITING
+  APPROVED
+  DECLINED
+  PAID
+  CANCELLED
+}
+
+model ExpenseCategory {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  schoolId String  @db.Uuid
+  name     String
+  isActive Boolean @default(true)
+
+  school   School    @relation(fields: [schoolId], references: [id])
+  vouchers Voucher[]
+
+  @@unique([schoolId, name])
+  @@unique([schoolId, id])
+}
+
+/// A request to pay someone. Nothing counts as spent until it is approved and paid. Amounts in pesewas.
+model Voucher {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  schoolId      String        @db.Uuid
+  number        Int
+  payee         String
+  payeeDetails  String? // Phone, bank or Mobile Money number of the payee
+  purpose       String
+  categoryId    String        @db.Uuid
+  amount        Int
+  neededOn      DateTime?     @db.Date
+  requestedById String        @db.Uuid // The user, so it still means something after they leave
+  requestedBy   String
+  createdAt     DateTime      @default(now()) @db.Timestamptz
+  status        VoucherStatus @default(WAITING)
+  decidedById   String?       @db.Uuid
+  decidedBy     String?
+  decidedAt     DateTime?     @db.Timestamptz
+  decision      String?
+  paidOn        DateTime?     @db.Date
+  method        PayMethod?
+  reference     String?
+  paidBy        String?
+  paidAt        DateTime?     @db.Timestamptz
+  cancelledBy   String?
+  cancelledAt   DateTime?     @db.Timestamptz
+  cancelledWhy  String?
+
+  school   School          @relation(fields: [schoolId], references: [id])
+  category ExpenseCategory @relation(fields: [schoolId, categoryId], references: [schoolId, id])
+  files    LearningFile[]
+
+  @@unique([schoolId, number])
+  @@unique([schoolId, id])
+  @@index([schoolId, status])
+  @@index([schoolId, paidOn])
+}
+
+// ---- Stock and buying ----
+
+enum StockKind {
+  STATIONERY
+  TEXTBOOK
+  UNIFORM
+  CLEANING
+  FOOD
+  ASSET
+  OTHER
+}
+
+enum MoveKind {
+  RECEIVED
+  ISSUED
+  RETURNED
+  DAMAGED
+  MISSING
+  COUNTED
+}
+
+model StockItem {
+  id       String    @id @default(uuid(7)) @db.Uuid
+  schoolId String    @db.Uuid
+  name     String
+  kind     StockKind
+  unit     String // piece, box, ream
+  place    String?
+  quantity Int       @default(0) // Always the sum of its moves
+  lowAt    Int       @default(0) // Tell the office at this many or fewer. 0: never
+  isActive Boolean   @default(true)
+
+  school School         @relation(fields: [schoolId], references: [id])
+  moves  StockMove[]
+  lines  PurchaseLine[]
+
+  @@unique([schoolId, name])
+  @@unique([schoolId, id])
+}
+
+/// Never changed or removed: a mistake is put right with another move.
+model StockMove {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  schoolId     String   @db.Uuid
+  itemId       String   @db.Uuid
+  kind         MoveKind
+  change       Int // Plus or minus
+  left         Int // In stock afterwards
+  departmentId String?  @db.Uuid
+  person       String?
+  note         String?
+  orderId      String?  @db.Uuid
+  by           String
+  at           DateTime @default(now()) @db.Timestamptz
+
+  school     School         @relation(fields: [schoolId], references: [id])
+  item       StockItem      @relation(fields: [schoolId, itemId], references: [schoolId, id])
+  department Department?    @relation(fields: [schoolId, departmentId], references: [schoolId, id], onDelete: Restrict)
+  order      PurchaseOrder? @relation(fields: [schoolId, orderId], references: [schoolId, id], onDelete: Restrict)
+
+  @@index([itemId, id])
+  @@index([schoolId, at])
+}
+
+model Supplier {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  schoolId String  @db.Uuid
+  name     String
+  phone    String?
+  email    String?
+  address  String?
+  supplies String?
+  isActive Boolean @default(true)
+
+  school School          @relation(fields: [schoolId], references: [id])
+  orders PurchaseOrder[]
+
+  @@unique([schoolId, name])
+  @@unique([schoolId, id])
+}
+
+enum OrderStatus {
+  WAITING
+  ORDERED
+  RECEIVED
+  DECLINED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  schoolId   String      @db.Uuid
+  number     Int
+  supplierId String      @db.Uuid
+  status     OrderStatus @default(WAITING)
+  note       String?
+  askedById  String      @db.Uuid
+  askedBy    String
+  createdAt  DateTime    @default(now()) @db.Timestamptz
+  decidedBy  String?
+  decidedAt  DateTime?   @db.Timestamptz
+  decision   String?
+  closedBy   String? // Who took in the last goods, or cancelled the rest
+  closedAt   DateTime?   @db.Timestamptz
+
+  school   School         @relation(fields: [schoolId], references: [id])
+  supplier Supplier       @relation(fields: [schoolId, supplierId], references: [schoolId, id])
+  lines    PurchaseLine[]
+  moves    StockMove[]
+
+  @@unique([schoolId, number])
+  @@unique([schoolId, id])
+}
+
+model PurchaseLine {
+  id       String @id @default(uuid(7)) @db.Uuid
+  schoolId String @db.Uuid
+  orderId  String @db.Uuid
+  itemId   String @db.Uuid
+  quantity Int
+  received Int    @default(0)
+  price    Int // For one, in pesewas
+
+  school School        @relation(fields: [schoolId], references: [id])
+  order  PurchaseOrder @relation(fields: [schoolId, orderId], references: [schoolId, id], onDelete: Cascade)
+  item   StockItem     @relation(fields: [schoolId, itemId], references: [schoolId, id])
+
+  @@unique([orderId, itemId])
+}

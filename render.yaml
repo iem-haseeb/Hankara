@@ -1,0 +1,35 @@
+# API on Render. The web app is on Vercel and forwards /api here.
+services:
+  - type: web
+    name: hankra-api
+    runtime: node
+    region: frankfurt # Closest to Ghana. Needs the Proprietor's written approval first: see docs/DEPLOY.md
+    plan: starter
+    buildCommand: npm ci --include=dev && npm run build -w @hankra/shared && npm run db:generate && npm run build -w @hankra/api
+    preDeployCommand: npm run db:migrate
+    startCommand: npm run start -w @hankra/api
+    healthCheckPath: /api/health
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: NODE_ENV, value: production }
+      - { key: TRUST_PROXY, value: "1" }
+      - { key: SMTP_PORT, value: "587" }
+      - { key: SMTP_SECURITY, value: starttls }
+      - { key: WEB_ORIGIN, sync: false }
+      - { key: DATABASE_URL, sync: false }
+      - { key: MIGRATION_DATABASE_URL, sync: false }
+      - { key: DATABASE_CA_CERT, sync: false }
+      - { key: ENCRYPTION_KEY, sync: false }
+      - { key: REDIS_URL, sync: false }
+      - { key: SMTP_HOST, sync: false }
+      - { key: SMTP_USER, sync: false }
+      - { key: SMTP_PASSWORD, sync: false }
+      - { key: MAIL_FROM, sync: false }
+      - { key: S3_BUCKET, sync: false }
+      - { key: S3_REGION, sync: false }
+      - { key: S3_ENDPOINT, sync: false }
+      - { key: S3_ACCESS_KEY_ID, sync: false }
+      - { key: S3_SECRET_ACCESS_KEY, sync: false }
+      - { key: VAPID_PUBLIC_KEY, sync: false }
+      - { key: VAPID_PRIVATE_KEY, sync: false }
+      - { key: VAPID_CONTACT, sync: false }

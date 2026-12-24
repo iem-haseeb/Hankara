@@ -1,0 +1,8 @@
+node_modules/
+dist/
+generated/
+.env
+backups/
+*.log
+# Client contracts and briefs are confidential. Keep them out of the code repository.
+context/

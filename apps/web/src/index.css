@@ -1,0 +1,56 @@
+@import 'tailwindcss';
+
+/* Colours come from the school's branding: see theme.ts in packages/shared, applied by src/state.ts.
+   Components use these names only, never a fixed colour, so branding and dark mode reach everything. */
+@custom-variant dark (&:where(.dark, .dark *));
+@theme inline {
+  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque Variable', system-ui, sans-serif;
+  --color-page: var(--c-page);
+  --color-surface: var(--c-surface);
+  --color-line: var(--c-line);
+  --color-ink: var(--c-ink);
+  --color-soft: var(--c-soft);
+  --color-brand: var(--c-brand);
+  --color-on-brand: var(--c-on-brand);
+  --color-brand-strong: var(--c-brand-strong);
+  --color-brand-ink: var(--c-brand-ink);
+  --color-accent-on-brand: var(--c-accent-on-brand);
+  --color-focus: var(--c-focus);
+  --color-mark: var(--c-mark);
+  --color-danger: var(--c-danger);
+  --color-warn: #e0a32e;
+  --color-on-warn: #1c1503;
+  --color-warn-ink: var(--c-warn-ink);
+}
+:root { --c-warn-ink: #6b4a06; color-scheme: light; }
+.dark { --c-warn-ink: #f2c871; color-scheme: dark; }
+
+/* The height of the tab bar on phones. Anything that sticks to the bottom sits above it. */
+:root { --tabs: calc(3.75rem + env(safe-area-inset-bottom)); }
+@media (min-width: 48rem) { :root { --tabs: 0px; } }
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; scroll-padding-top: 4rem; scroll-padding-bottom: calc(var(--tabs) + 5rem); }
+  body { @apply bg-page font-sans text-ink antialiased; }
+  h1, h2, h3 { @apply font-display font-bold tracking-tight; }
+  button, a, input, select, textarea { @apply outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus; }
+  button:not(:disabled) { cursor: pointer; }
+  /* The browser's own arrow sits hard against the edge. This grey can be seen on light and dark. */
+  select:not([multiple]) { appearance: none; padding-right: 2.25rem !important; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23809089' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 0.75rem center; }
+  dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+}
+@media print {
+  :root, .dark { --c-page: white; --c-surface: white; --c-ink: black; --c-soft: #444; --c-line: #999; color-scheme: light; }
+  @page { size: A4; margin: 12mm; }
+  body:has([data-print]) * { visibility: hidden; }
+  [data-print], [data-print] * { visibility: visible !important; }
+  /* Out of the dialog box and onto the paper, over as many pages as it needs. Dark ink, also when the screen is in dark mode. */
+  [data-print] { position: absolute !important; inset: 0 auto auto 0; width: 100% !important; max-height: none !important; overflow: visible !important; margin: 0; box-shadow: none; background: white; --c-ink: black; --c-soft: #444; --c-line: #888; color: black; }
+  [data-print] > header { display: none; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: no-preference) { .rise { animation: rise 0.18s ease-out; } }
+
+/* Phones zoom the whole page in when a field has smaller letters than this. */
+@media (width < 40rem) { input, select, textarea { font-size: 16px; } }

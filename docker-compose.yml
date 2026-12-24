@@ -1,0 +1,43 @@
+name: hankra
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hankra_owner
+      POSTGRES_PASSWORD: hankra_owner_dev
+      POSTGRES_DB: hankra
+    ports: ["127.0.0.1:5442:5432"]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./infra/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # -h: the init-time server listens on the socket only, so TCP means "really ready".
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hankra_owner -d hankra"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  mail:
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:1035:1025", "127.0.0.1:8035:8025"]
+  # Daily dump. Start with: docker compose --profile backup up -d
+  # Local copies only, and old ones are not removed. See "Before real data goes in" in the README.
+  backup:
+    image: postgres:17-alpine
+    profiles: ["backup"]
+    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"
+    depends_on: { db: { condition: service_healthy } }
+    environment: { PGHOST: db, PGUSER: hankra_owner, PGPASSWORD: hankra_owner_dev, PGDATABASE: hankra }
+    volumes: ["./backups:/backups"]
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        while true; do
+          f=/backups/hankra-$$(date -u +%Y%m%dT%H%M%SZ).dump
+          if pg_dump -Fc -f "$$f.part" && mv "$$f.part" "$$f"; then echo "saved $$f"; else echo "BACKUP FAILED"; fi
+          sleep 86400
+        done
+volumes:
+  db-data:

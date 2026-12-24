@@ -1,0 +1,10 @@
+﻿Pupil Name,Gender,DOB,Class,Date of admission,Home address,Mother's Name,Mother's Contact,Mother's Email,Father's Name,Father's Contact,Allergies
+Akua Import,F,12/03/2019,Robins,08/09/2026,"House 1, Demo Road",Adjoa Import,244100001,adjoa.import@demo.test,Yaw Import,244100002,Groundnuts
+Kwabena Import,M,01/12/2017,Grade 1,08/09/2026,"House 1, Demo Road",Adjoa Import,244100001,adjoa.import@demo.test,Yaw Import,244100002,
+Naana Import,Girl,24/12/2016,grade 2,,"House 7, Demo Road",Esi Naana,020 410 0003,,,,
+Paa Import,Boy,05/05/2015,Grade 4,,,,,,Kofi Paa,0244100004 / 0204100005,
+Bad Class,F,01/01/2016,Grade 9,,,Demo Ma,0244100006,,,,
+Bad Date,M,12/24/2016,Grade 3,,,Demo Ma,0244100007,,,,
+Bad Phone,F,02/02/2016,Grade 3,,,Demo Ma,12345,,,,
+,M,03/03/2016,Grade 3,,,No Name,0244100008,,,,
+Akua Import,F,12/03/2019,Robins,,,,,,,,

@@ -1,0 +1,33 @@
+{
+  "name": "hankra",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "infra:up": "docker compose up -d --wait",
+    "infra:down": "docker compose down",
+    "setup": "npm run infra:up && npm run build -w @hankra/shared && npm run db:generate && npm run db:migrate && npm run db:seed",
+    "db:generate": "npm run db:generate -w @hankra/api",
+    "db:migrate": "npm run db:migrate -w @hankra/api",
+    "db:seed": "npm run db:seed -w @hankra/api",
+    "demo:code": "npm run -s demo:code -w @hankra/api --",
+    "platform:admin": "npm run -s platform:admin -w @hankra/api --",
+    "dev": "npm run build -w @hankra/shared && concurrently -k -n shared,api,web \"npm:dev -w @hankra/shared\" \"npm:dev -w @hankra/api\" \"npm:dev -w @hankra/web\"",
+    "build": "npm run build -w @hankra/shared && npm run db:generate && concurrently -n api,web \"npm:build -w @hankra/api\" \"npm:build -w @hankra/web\"",
+    "test": "npm run build -w @hankra/shared && npm run test -w @hankra/api",
+    "backup": "bash scripts/backup.sh",
+    "backup:verify": "bash scripts/verify-backup.sh",
+    "push:keys": "npm run -s push:keys -w @hankra/api",
+    "mail:test": "npm run -s mail:test -w @hankra/api --"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0",
+    "typescript": "~6.0.2"
+  }
+}
